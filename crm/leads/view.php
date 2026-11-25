@@ -65,6 +65,9 @@ if ($pdo) {
        class="text-sm bg-amber-500 hover:bg-amber-400 text-white px-3 py-2 rounded-lg transition-colors font-medium">
       Edit
     </a>
+    <?php if (!$lead['client_id'] && !$lead['converted_at']): ?>
+      <?= delete_action('/crm/leads', $id, 'Delete lead ' . $lead['ref'] . '? This cannot be undone.') ?>
+    <?php endif; ?>
   </div>
 </div>
 

@@ -61,33 +61,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
         $tax_amt   = round($tax_base * $tax / 100, 2);
         $grand     = round($tax_base + $tax_amt, 2);
 
-        if ($client_choice === -1) { $client_id = create_one_time_client($pdo); }
-        $quote_no = next_doc_number($pdo, 'QUO');
-        $pdo->prepare(
-            "INSERT INTO quotations (quote_number,client_id,lead_id,title,status,valid_until,subtotal,discount_percent,tax_percent,total,notes,terms,created_by)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
-        )->execute([
-            $quote_no, $client_id, $lead_id ?: null, $title, $status,
-            $valid_until ?: null, $subtotal, $discount, $tax, $grand,
-            $notes ?: null, $terms ?: null, $_SESSION['admin_id'] ?? null,
-        ]);
-        $qid = (int)$pdo->lastInsertId();
+        try {
+            $pdo->beginTransaction();
+            if ($lead_id && !lock_crm_record($pdo, 'leads', $lead_id)) {
+                $pdo->rollBack();
+                flash('error', 'The source lead no longer exists.');
+                redirect('/crm/quotes/create');
+            }
 
-        $ins = $pdo->prepare(
-            "INSERT INTO quotation_items (quotation_id,catalog_item_id,description,quantity,unit,unit_price,total,sort_order)
-             VALUES (?,?,?,?,?,?,?,?)"
-        );
-        foreach ($items as $it) {
-            $ins->execute([$qid, $it['catalog_item_id'], $it['description'],
-                           $it['quantity'], $it['unit'], $it['unit_price'], $it['total'], $it['sort_order']]);
-        }
+            if ($client_choice === -1) { $client_id = create_one_time_client($pdo); }
+            $quote_no = next_doc_number($pdo, 'QUO');
+            $pdo->prepare(
+                "INSERT INTO quotations (quote_number,client_id,lead_id,title,status,valid_until,subtotal,discount_percent,tax_percent,total,notes,terms,created_by)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+            )->execute([
+                $quote_no, $client_id, $lead_id ?: null, $title, $status,
+                $valid_until ?: null, $subtotal, $discount, $tax, $grand,
+                $notes ?: null, $terms ?: null, $_SESSION['admin_id'] ?? null,
+            ]);
+            $qid = (int)$pdo->lastInsertId();
 
-        if ($lead_id) {
-            $pdo->prepare("UPDATE leads SET status='quoted' WHERE id=?")->execute([$lead_id]);
+            $ins = $pdo->prepare(
+                "INSERT INTO quotation_items (quotation_id,catalog_item_id,description,quantity,unit,unit_price,total,sort_order)
+                 VALUES (?,?,?,?,?,?,?,?)"
+            );
+            foreach ($items as $it) {
+                $ins->execute([$qid, $it['catalog_item_id'], $it['description'],
+                               $it['quantity'], $it['unit'], $it['unit_price'], $it['total'], $it['sort_order']]);
+            }
+
+            if ($lead_id) {
+                $pdo->prepare("UPDATE leads SET status='quoted' WHERE id=?")->execute([$lead_id]);
+            }
+            log_activity($pdo, 'quote_created', "Quote $quote_no created.", 'quotation', $qid);
+            $pdo->commit();
+            flash('success', "Quote $quote_no created.");
+            redirect("/crm/quotes/view?id=$qid");
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Quotation save: ' . $e->getMessage());
+            $errors['general'] = 'Could not create the quotation. Please try again.';
         }
-        log_activity($pdo, 'quote_created', "Quote $quote_no created.", 'quotation', $qid);
-        flash('success', "Quote $quote_no created.");
-        redirect("/crm/quotes/view?id=$qid");
     }
 }
 
@@ -108,6 +122,9 @@ $catalog_json = json_encode(array_map(fn($c) => [
     </a>
   </div>
 
+  <?php if (isset($errors['general'])): ?>
+    <p role="alert" class="text-sm text-red-600 mb-3"><?= htmlspecialchars($errors['general']) ?></p>
+  <?php endif; ?>
   <form method="POST" x-data="quoteBuilder()">
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">

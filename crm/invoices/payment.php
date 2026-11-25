@@ -25,16 +25,37 @@ if($_SERVER['REQUEST_METHOD']==='POST'&&$pdo){
     if($f['amount']>$balance+0.01) $errors['amount']='Amount exceeds balance due of '.fmt_money($balance).'.';
 
     if(empty($errors)){
-        $pdo->prepare("INSERT INTO payments (invoice_id,client_id,amount,method,reference,notes,payment_date,recorded_by) VALUES (?,?,?,?,?,?,?,?)")
-            ->execute([$id,$invoice['client_id'],$f['amount'],$f['method'],$f['reference']?:null,$f['notes']?:null,$f['payment_date'],$_SESSION['admin_id']??null]);
+        try {
+            $pdo->beginTransaction();
+            $current = lock_crm_record($pdo, 'invoices', $id);
+            if (!$current || in_array($current['status'], ['paid', 'cancelled'], true)) {
+                $pdo->rollBack();
+                flash('error', 'This invoice is no longer available for payment.');
+                redirect('/crm/invoices/');
+            }
+            if ($f['amount'] > $current['total'] - $current['amount_paid'] + 0.01) {
+                $pdo->rollBack();
+                flash('error', 'The balance has changed. Review the invoice and try again.');
+                redirect("/crm/invoices/payment?id=$id");
+            }
 
-        $new_paid=$invoice['amount_paid']+$f['amount'];
-        $new_balance=max(0,$invoice['total']-$new_paid);
-        $new_status=$new_balance<=0.005?'paid':($new_paid>0?'partial':'sent');
-        $paid_at_sql=$new_status==='paid'?',paid_at=NOW()':'';
-        $pdo->prepare("UPDATE invoices SET amount_paid=?,status=?$paid_at_sql WHERE id=?")->execute([$new_paid,$new_status,$id]);
+            $pdo->prepare("INSERT INTO payments (invoice_id,client_id,amount,method,reference,notes,payment_date,recorded_by) VALUES (?,?,?,?,?,?,?,?)")
+                ->execute([$id,$invoice['client_id'],$f['amount'],$f['method'],$f['reference']?:null,$f['notes']?:null,$f['payment_date'],$_SESSION['admin_id']??null]);
 
-        log_activity($pdo,'payment_recorded',"Payment of ".fmt_money($f['amount'])." recorded on invoice {$invoice['invoice_number']}.",'invoice',$id);
+            $new_paid=$current['amount_paid']+$f['amount'];
+            $new_balance=max(0,$current['total']-$new_paid);
+            $new_status=$new_balance<=0.005?'paid':($new_paid>0?'partial':'sent');
+            $paid_at_sql=$new_status==='paid'?',paid_at=NOW()':'';
+            $pdo->prepare("UPDATE invoices SET amount_paid=?,status=?$paid_at_sql WHERE id=?")->execute([$new_paid,$new_status,$id]);
+
+            log_activity($pdo,'payment_recorded',"Payment of ".fmt_money($f['amount'])." recorded on invoice {$invoice['invoice_number']}.",'invoice',$id);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Invoice payment: ' . $e->getMessage());
+            flash('error', 'Could not record the payment. Please try again.');
+            redirect("/crm/invoices/payment?id=$id");
+        }
 
         // Send receipt email
         if($f['send_receipt']&&$invoice['client_email']){

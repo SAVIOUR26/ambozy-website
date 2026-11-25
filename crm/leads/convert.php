@@ -36,28 +36,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
     if ($f['email'] && !filter_var($f['email'], FILTER_VALIDATE_EMAIL)) $errors['email'] = 'Invalid email.';
 
     if (empty($errors)) {
-        // Create client
-        $code = next_doc_number($pdo, 'CLI');
-        $pdo->prepare(
-            "INSERT INTO clients (code,name,email,phone,company,address,city,type,source,notes,created_by)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-        )->execute([
-            $code, $f['name'], $f['email']?:null, $f['phone']?:null, $f['company']?:null,
-            $f['address']?:null, $f['city']?:null, $f['type'], 'inquiry',
-            $f['notes']?:null, $_SESSION['admin_id']??null,
-        ]);
-        $client_id = (int)$pdo->lastInsertId();
+        try {
+            $pdo->beginTransaction();
+            $current_lead = lock_crm_record($pdo, 'leads', $id);
+            if (!$current_lead || $current_lead['client_id']) {
+                $pdo->rollBack();
+                flash('error', $current_lead ? 'This lead has already been converted.' : 'The lead no longer exists.');
+                redirect('/crm/leads/');
+            }
 
-        // Link lead → client, mark won
-        $pdo->prepare(
-            "UPDATE leads SET client_id=?, status='won', converted_at=NOW() WHERE id=?"
-        )->execute([$client_id, $id]);
+            // Create client
+            $code = next_doc_number($pdo, 'CLI');
+            $pdo->prepare(
+                "INSERT INTO clients (code,name,email,phone,company,address,city,type,source,notes,created_by)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+            )->execute([
+                $code, $f['name'], $f['email']?:null, $f['phone']?:null, $f['company']?:null,
+                $f['address']?:null, $f['city']?:null, $f['type'], 'inquiry',
+                $f['notes']?:null, $_SESSION['admin_id']??null,
+            ]);
+            $client_id = (int)$pdo->lastInsertId();
 
-        log_activity($pdo,'lead_converted',"Lead {$lead['ref']} converted to client $code.",'lead',$id);
-        log_activity($pdo,'client_created', "Client $code created from lead {$lead['ref']}.",'client',$client_id);
+            // Link lead → client, mark won
+            $pdo->prepare(
+                "UPDATE leads SET client_id=?, status='won', converted_at=NOW() WHERE id=?"
+            )->execute([$client_id, $id]);
 
-        flash('success',"Lead converted. Client {$code} created.");
-        redirect("/crm/clients/view?id=$client_id");
+            log_activity($pdo,'lead_converted',"Lead {$lead['ref']} converted to client $code.",'lead',$id);
+            log_activity($pdo,'client_created', "Client $code created from lead {$lead['ref']}.",'client',$client_id);
+            $pdo->commit();
+            flash('success',"Lead converted. Client {$code} created.");
+            redirect("/crm/clients/view?id=$client_id");
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Lead conversion save: ' . $e->getMessage());
+            $errors['general'] = 'Could not convert the lead. Please try again.';
+        }
     }
 }
 ?>
@@ -90,6 +104,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
       <p class="text-sm text-gray-400 mt-0.5">Pre-filled from the lead. Review and confirm.</p>
     </div>
 
+    <?php if (isset($errors['general'])): ?>
+      <p role="alert" class="text-sm text-red-600 mb-3"><?= htmlspecialchars($errors['general']) ?></p>
+    <?php endif; ?>
     <form method="POST" class="px-6 py-5 space-y-5">
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
         <div>

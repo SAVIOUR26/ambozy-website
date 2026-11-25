@@ -41,29 +41,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
     if (!$f['title'])     $errors['title']     = 'Job title is required.';
 
     if (empty($errors)) {
-        $order_no = next_doc_number($pdo, 'ORD');
-        $pdo->prepare(
-            "INSERT INTO orders (order_number,client_id,quotation_id,title,status,priority,due_date,delivery_address,notes,created_by)
-             VALUES (?,?,?,?,?,?,?,?,?,?)"
-        )->execute([
-            $order_no, $f['client_id'], $quote_id ?: null, $f['title'],
-            'pending', $f['priority'], $f['due_date'] ?: null,
-            $f['delivery_address'] ?: null, $f['notes'] ?: null,
-            $_SESSION['admin_id'] ?? null,
-        ]);
-        $oid = (int)$pdo->lastInsertId();
+        try {
+            $pdo->beginTransaction();
+            if ($quote_id && !lock_crm_record($pdo, 'quotations', $quote_id)) {
+                $pdo->rollBack();
+                flash('error', 'The source quotation no longer exists.');
+                redirect('/crm/orders/create');
+            }
 
-        $ins = $pdo->prepare("INSERT INTO order_items (order_id,description,quantity,unit,sort_order) VALUES (?,?,?,?,?)");
-        foreach ($descs as $i => $desc) {
-            $ins->execute([$oid, $desc, trim($qtys[$i]??''), trim($units[$i]??''), $i]);
-        }
+            $order_no = next_doc_number($pdo, 'ORD');
+            $pdo->prepare(
+                "INSERT INTO orders (order_number,client_id,quotation_id,title,status,priority,due_date,delivery_address,notes,created_by)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)"
+            )->execute([
+                $order_no, $f['client_id'], $quote_id ?: null, $f['title'],
+                'pending', $f['priority'], $f['due_date'] ?: null,
+                $f['delivery_address'] ?: null, $f['notes'] ?: null,
+                $_SESSION['admin_id'] ?? null,
+            ]);
+            $oid = (int)$pdo->lastInsertId();
 
-        if ($quote_id) {
-            $pdo->prepare("UPDATE quotations SET status='accepted' WHERE id=? AND status='sent'")->execute([$quote_id]);
+            $ins = $pdo->prepare("INSERT INTO order_items (order_id,description,quantity,unit,sort_order) VALUES (?,?,?,?,?)");
+            foreach ($descs as $i => $desc) {
+                $ins->execute([$oid, $desc, trim($qtys[$i]??''), trim($units[$i]??''), $i]);
+            }
+
+            if ($quote_id) {
+                $pdo->prepare("UPDATE quotations SET status='accepted' WHERE id=? AND status='sent'")->execute([$quote_id]);
+            }
+            log_activity($pdo,'order_created',"Order $order_no booked.",'order',$oid);
+            $pdo->commit();
+            flash('success',"Order $order_no created.");
+            redirect("/crm/orders/view?id=$oid");
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Order save: ' . $e->getMessage());
+            $errors['general'] = 'Could not create the order. Please try again.';
         }
-        log_activity($pdo,'order_created',"Order $order_no booked.",'order',$oid);
-        flash('success',"Order $order_no created.");
-        redirect("/crm/orders/view?id=$oid");
     }
 }
 ?>
@@ -84,6 +98,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
     <div class="px-6 py-5 border-b border-gray-100">
       <h2 class="font-semibold text-gray-800">Book Production Order</h2>
     </div>
+    <?php if (isset($errors['general'])): ?>
+      <p role="alert" class="text-sm text-red-600 mb-3"><?= htmlspecialchars($errors['general']) ?></p>
+    <?php endif; ?>
     <form method="POST" class="px-6 py-5 space-y-5" x-data="{ items: [{ desc:'', qty:'', unit:'' }] }">
 
       <div>

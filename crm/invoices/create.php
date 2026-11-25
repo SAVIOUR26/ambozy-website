@@ -39,7 +39,7 @@ if ($pdo) {
             if (!empty($q['terms'])) $prefill_terms = unclean($q['terms']);
             $si = $pdo->prepare("SELECT * FROM quotation_items WHERE quotation_id=? ORDER BY sort_order"); $si->execute([$quote_id]); $prefill_items=$si->fetchAll();
             $qi = $pdo->prepare("SELECT id, invoice_number, status FROM invoices WHERE quotation_id=? ORDER BY id"); $qi->execute([$quote_id]); $quote_invoices=$qi->fetchAll();
-        } else {
+        } elseif ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $quote_id = 0;
         }
     }
@@ -85,20 +85,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
         $tax_amt  = round($tax_base*$tax/100,2);
         $grand    = round($tax_base+$tax_amt,2);
 
-        if ($client_choice === -1) { $client_id = create_one_time_client($pdo); }
-        $inv_no = next_doc_number($pdo,'INV');
-        $pdo->prepare(
-            "INSERT INTO invoices (invoice_number,client_id,order_id,quotation_id,status,subtotal,discount_percent,tax_percent,total,amount_paid,due_date,notes,terms,created_by)
-             VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?,?)"
-        )->execute([$inv_no,$client_id,$order_id?:null,$quote_id?:null,'draft',$subtotal,$discount,$tax,$grand,$due_date?:null,$notes?:null,$terms?:null,$_SESSION['admin_id']??null]);
-        $iid=(int)$pdo->lastInsertId();
+        try {
+            $pdo->beginTransaction();
+            if ($quote_id && !lock_crm_record($pdo, 'quotations', $quote_id)) {
+                $pdo->rollBack();
+                flash('error', 'The source quotation no longer exists.');
+                redirect('/crm/invoices/create');
+            }
 
-        $ins=$pdo->prepare("INSERT INTO invoice_items (invoice_id,catalog_item_id,description,quantity,unit,unit_price,total,sort_order) VALUES (?,?,?,?,?,?,?,?)");
-        foreach($items as $it){ $ins->execute([$iid,$it['catalog_item_id'],$it['description'],$it['quantity'],$it['unit'],$it['unit_price'],$it['total'],$it['sort_order']]); }
+            if ($client_choice === -1) { $client_id = create_one_time_client($pdo); }
+            $inv_no = next_doc_number($pdo,'INV');
+            $pdo->prepare(
+                "INSERT INTO invoices (invoice_number,client_id,order_id,quotation_id,status,subtotal,discount_percent,tax_percent,total,amount_paid,due_date,notes,terms,created_by)
+                 VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?,?)"
+            )->execute([$inv_no,$client_id,$order_id?:null,$quote_id?:null,'draft',$subtotal,$discount,$tax,$grand,$due_date?:null,$notes?:null,$terms?:null,$_SESSION['admin_id']??null]);
+            $iid=(int)$pdo->lastInsertId();
 
-        log_activity($pdo,'invoice_created',"Invoice $inv_no created.",'invoice',$iid);
-        flash('success',"Invoice $inv_no created.");
-        redirect("/crm/invoices/view?id=$iid");
+            $ins=$pdo->prepare("INSERT INTO invoice_items (invoice_id,catalog_item_id,description,quantity,unit,unit_price,total,sort_order) VALUES (?,?,?,?,?,?,?,?)");
+            foreach($items as $it){ $ins->execute([$iid,$it['catalog_item_id'],$it['description'],$it['quantity'],$it['unit'],$it['unit_price'],$it['total'],$it['sort_order']]); }
+
+            log_activity($pdo,'invoice_created',"Invoice $inv_no created.",'invoice',$iid);
+            $pdo->commit();
+            flash('success',"Invoice $inv_no created.");
+            redirect("/crm/invoices/view?id=$iid");
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Invoice save: ' . $e->getMessage());
+            $errors['general'] = 'Could not create the invoice. Please try again.';
+        }
     }
 }
 
@@ -153,6 +167,9 @@ $prefill_json = json_encode(array_map(fn($it)=>['description'=>$it['description'
     <?php endif; ?>
   </div>
 
+  <?php if (isset($errors['general'])): ?>
+    <p role="alert" class="text-sm text-red-600 mb-3"><?= htmlspecialchars($errors['general']) ?></p>
+  <?php endif; ?>
   <form method="POST" x-data="invoiceBuilder()">
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
 

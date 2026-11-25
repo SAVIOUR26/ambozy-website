@@ -3,6 +3,13 @@
  * CRM helper functions — document numbering, activity logging, formatting
  */
 
+// Dashboard totals and their linked lists use the same conditions.
+const ACTIVE_ORDERS = "o.status IN ('pending','in_production','ready')";
+const INVOICE_RECEIVABLES = "i.status IN ('sent','partial','overdue') AND i.total > i.amount_paid";
+const CREDIT_PAYABLES = "p.status NOT IN ('paid','cancelled') AND p.total > p.amount_paid";
+const PAST_DUE_STATUTORY = "o.status <> 'paid' AND o.due_date < CURDATE()";
+const QUOTES_THIS_MONTH = "EXTRACT(YEAR_MONTH FROM COALESCE(q.sent_at, q.created_at)) = EXTRACT(YEAR_MONTH FROM CURDATE())";
+
 /**
  * Generate the next sequential document number.
  * e.g. next_doc_number('QUO') → 'QUO-2026-0003'
@@ -270,7 +277,7 @@ function csrf_field(): string
 
 function csrf_valid(): bool
 {
-    return isset($_POST['csrf'], $_SESSION['csrf']) && hash_equals($_SESSION['csrf'], (string)$_POST['csrf']);
+    return isset($_SESSION['csrf']) && is_string($_POST['csrf'] ?? null) && hash_equals($_SESSION['csrf'], $_POST['csrf']);
 }
 
 /**
@@ -282,11 +289,30 @@ function row_actions(string $base, int $id, string $confirm = 'Delete this recor
 {
     $edit = '<a href="' . $base . '/edit?id=' . $id . '" title="Edit" class="inline-flex p-1.5 rounded-md text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors">'
           . '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg></a>';
-    $del  = '<form method="POST" action="' . $base . '/delete" class="inline" onsubmit="return confirm(' . htmlspecialchars(json_encode($confirm), ENT_QUOTES) . ')">'
+    return '<span class="inline-flex items-center gap-0.5">' . $edit . delete_action($base, $id, $confirm) . '</span>';
+}
+
+function delete_action(string $base, int $id, string $confirm): string
+{
+    return '<form method="POST" action="' . $base . '/delete" class="inline" onsubmit="return confirm(' . htmlspecialchars(json_encode($confirm), ENT_QUOTES) . ')">'
           . csrf_field() . '<input type="hidden" name="id" value="' . $id . '">'
-          . '<button type="submit" title="Delete" class="inline-flex p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors">'
+          . '<button type="submit" title="Delete" aria-label="Delete record" class="inline-flex p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors">'
           . '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg></button></form>';
-    return '<span class="inline-flex items-center gap-0.5">' . $edit . $del . '</span>';
+}
+
+// Lock the parent before deleting it or saving a record that references it.
+function lock_crm_record(PDO $pdo, string $table, int $id): array|false
+{
+    $stmt = $pdo->prepare("SELECT * FROM `$table` WHERE id = ? FOR UPDATE");
+    $stmt->execute([$id]);
+    return $stmt->fetch();
+}
+
+function invoice_can_be_deleted(array $invoice): bool
+{
+    return !in_array($invoice['status'], ['paid', 'partial'], true)
+        && (float)$invoice['amount_paid'] === 0.0
+        && empty($invoice['paid_at']);
 }
 
 /**

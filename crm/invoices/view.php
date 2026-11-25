@@ -48,6 +48,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'&&$pdo){
     <?php if(!in_array($invoice['status'],['paid','cancelled'])): ?>
       <a href="/crm/invoices/payment?id=<?=$id?>" class="text-sm bg-green-500 hover:bg-green-400 text-white px-3 py-2 rounded-lg font-medium">+ Record Payment</a>
     <?php endif; ?>
+    <?php if (invoice_can_be_deleted($invoice) && !$payments): ?>
+      <?= delete_action('/crm/invoices', $id, 'Delete invoice ' . $invoice['invoice_number'] . '? This cannot be undone.') ?>
+    <?php endif; ?>
   </div>
 </div>
 

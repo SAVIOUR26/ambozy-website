@@ -10,8 +10,10 @@ $orders=[]; $total=0; $counts=[];
 if ($pdo) { try {
     $rows=$pdo->query("SELECT status,COUNT(*) n FROM orders GROUP BY status")->fetchAll();
     foreach($rows as $r){$counts[$r['status']]=$r['n'];}
+    $counts['active'] = (int)$pdo->query("SELECT COUNT(*) FROM orders o WHERE " . ACTIVE_ORDERS)->fetchColumn();
     $where=['1=1'];$params=[];
-    if($status){$where[]='o.status=?';$params[]=$status;}
+    if ($status === 'active') { $where[] = ACTIVE_ORDERS; }
+    elseif ($status) { $where[] = 'o.status=?'; $params[] = $status; }
     if($search){$like="%$search%";$where[]='(o.order_number LIKE ? OR o.title LIKE ? OR c.name LIKE ?)';$params=array_merge($params,[$like,$like,$like]);}
     $sw=implode(' AND ',$where);
     $cnt=$pdo->prepare("SELECT COUNT(*) FROM orders o JOIN clients c ON o.client_id=c.id WHERE $sw");$cnt->execute($params);$total=(int)$cnt->fetchColumn();
@@ -19,10 +21,10 @@ if ($pdo) { try {
     $stmt->execute($params);$orders=$stmt->fetchAll();
 } catch (PDOException $e) { error_log('Orders: ' . $e->getMessage()); } }
 $pages=max(1,(int)ceil($total/$limit));
-$all_statuses=['pending','in_production','ready','delivered','completed','cancelled'];
+$all_statuses=['active','pending','in_production','ready','delivered','completed','cancelled'];
 ?>
 <div class="flex gap-2 mb-5 flex-wrap">
-  <a href="?" class="px-3 py-1.5 rounded-full text-xs font-medium <?= !$status?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>">All (<?=array_sum($counts)?>)</a>
+  <a href="?" class="px-3 py-1.5 rounded-full text-xs font-medium <?= !$status?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>">All (<?=array_sum($counts) - ($counts['active'] ?? 0)?>)</a>
   <?php foreach($all_statuses as $s): ?>
     <a href="?status=<?=$s?>" class="px-3 py-1.5 rounded-full text-xs font-medium <?= $status===$s?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>"><?=ucfirst(str_replace('_',' ',$s))?> (<?=$counts[$s]??0?>)</a>
   <?php endforeach; ?>

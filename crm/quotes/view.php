@@ -82,6 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
         🚚 Create Delivery Note
       </a>
     <?php endif; ?>
+    <?= delete_action('/crm/quotes', $id, 'Delete quotation ' . $quote['quote_number'] . '? This cannot be undone.') ?>
   </div>
 </div>
 

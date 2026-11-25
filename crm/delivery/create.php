@@ -84,6 +84,12 @@ if ($pdo) {
         if (empty($errors)) {
             try {
                 $pdo->beginTransaction();
+                if (($quote_id && !lock_crm_record($pdo, 'quotations', $quote_id))
+                    || ($invoice_id && !lock_crm_record($pdo, 'invoices', $invoice_id))) {
+                    $pdo->rollBack();
+                    flash('error', 'The source quotation or invoice no longer exists.');
+                    redirect('/crm/delivery/create');
+                }
                 if ($client_choice === -1) { $f['client_id'] = create_one_time_client($pdo); }
                 $dn_no = next_doc_number($pdo, 'DN');
                 $pdo->prepare(

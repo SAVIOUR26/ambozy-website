@@ -28,23 +28,24 @@ $recent_orders   = [];
 $recent_payments = [];
 $overdue_stat    = [];
 $pending_payables = [];
+$last_payroll = false;
 
 if ($pdo) { try {
     $stats['clients']       = (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE status='active'")->fetchColumn();
     $stats['new_leads']     = (int)$pdo->query("SELECT COUNT(*) FROM leads WHERE status='new'")->fetchColumn();
-    $stats['active_orders'] = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('pending','in_production','ready')")->fetchColumn();
+    $stats['active_orders'] = (int)$pdo->query("SELECT COUNT(*) FROM orders o WHERE " . ACTIVE_ORDERS)->fetchColumn();
     $stats['revenue_mtd']   = (float)$pdo->query("SELECT IFNULL(SUM(amount),0) FROM payments WHERE MONTH(payment_date)=MONTH(CURDATE()) AND YEAR(payment_date)=YEAR(CURDATE())")->fetchColumn();
-    $stats['outstanding']   = (float)$pdo->query("SELECT IFNULL(SUM(total - amount_paid),0) FROM invoices WHERE status NOT IN ('paid','cancelled')")->fetchColumn();
-    $stats['quotes_sent']   = (int)$pdo->query("SELECT COUNT(*) FROM quotations WHERE status='sent' AND MONTH(created_at)=MONTH(CURDATE())")->fetchColumn();
+    $stats['outstanding']   = (float)$pdo->query("SELECT IFNULL(SUM(total - amount_paid),0) FROM invoices i WHERE " . INVOICE_RECEIVABLES)->fetchColumn();
+    $stats['quotes_sent']   = (int)$pdo->query("SELECT COUNT(*) FROM quotations q WHERE q.status='sent' AND " . QUOTES_THIS_MONTH)->fetchColumn();
 
-    $fin['payables']     = (float)$pdo->query("SELECT IFNULL(SUM(total - amount_paid),0) FROM purchases WHERE status NOT IN ('paid','cancelled') AND payment_type='credit'")->fetchColumn();
+    $fin['payables']     = (float)$pdo->query("SELECT IFNULL(SUM(total - amount_paid),0) FROM purchases p WHERE p.payment_type='credit' AND " . CREDIT_PAYABLES)->fetchColumn();
     $fin['expenses_mtd'] = (float)$pdo->query("SELECT IFNULL(SUM(amount),0) FROM expenses WHERE MONTH(expense_date)=MONTH(CURDATE()) AND YEAR(expense_date)=YEAR(CURDATE())")->fetchColumn();
     $fin['loan_balance'] = (float)$pdo->query("SELECT IFNULL(SUM(principal - amount_repaid),0) FROM loans WHERE status='active'")->fetchColumn();
-    $fin['stat_overdue'] = (int)$pdo->query("SELECT COUNT(*) FROM statutory_obligations WHERE status NOT IN ('paid') AND due_date < CURDATE()")->fetchColumn();
+    $fin['stat_overdue'] = (int)$pdo->query("SELECT COUNT(*) FROM statutory_obligations o WHERE " . PAST_DUE_STATUTORY)->fetchColumn();
     $fin['employees']    = (int)$pdo->query("SELECT COUNT(*) FROM employees WHERE status='active'")->fetchColumn();
 
-    $last_payroll = $pdo->query("SELECT total_net FROM payroll WHERE status='paid' ORDER BY pay_year DESC, pay_month DESC LIMIT 1")->fetchColumn();
-    $fin['payroll_net'] = $last_payroll ? (float)$last_payroll : 0;
+    $last_payroll = $pdo->query("SELECT id, total_net FROM payroll WHERE status='paid' ORDER BY pay_year DESC, pay_month DESC LIMIT 1")->fetch();
+    $fin['payroll_net'] = $last_payroll ? (float)$last_payroll['total_net'] : 0;
 
     $recent_leads = $pdo->query(
         "SELECT l.*, c.name AS client_name
@@ -55,7 +56,7 @@ if ($pdo) { try {
     $recent_orders = $pdo->query(
         "SELECT o.*, c.name AS client_name
          FROM orders o JOIN clients c ON o.client_id = c.id
-         WHERE o.status NOT IN ('completed','cancelled')
+         WHERE " . ACTIVE_ORDERS . "
          ORDER BY o.created_at DESC LIMIT 6"
     )->fetchAll();
 
@@ -68,21 +69,22 @@ if ($pdo) { try {
     )->fetchAll();
 
     $overdue_stat = $pdo->query(
-        "SELECT * FROM statutory_obligations
-         WHERE status NOT IN ('paid') AND due_date < CURDATE()
+        "SELECT o.* FROM statutory_obligations o
+         WHERE " . PAST_DUE_STATUTORY . "
          ORDER BY due_date ASC LIMIT 5"
     )->fetchAll();
 
     $pending_payables = $pdo->query(
         "SELECT p.*, s.name AS supplier_name
          FROM purchases p JOIN suppliers s ON p.supplier_id = s.id
-         WHERE p.status IN ('pending','partial') AND p.payment_type = 'credit'
+         WHERE p.payment_type = 'credit' AND " . CREDIT_PAYABLES . "
          ORDER BY p.due_date ASC LIMIT 5"
     )->fetchAll();
 } catch (PDOException $e) { error_log('Dashboard: ' . $e->getMessage()); } }
 
 $month_names = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 $stat_labels = ['paye'=>'PAYE','vat'=>'VAT','withholding_tax'=>'WHT','nssf'=>'NSSF','local_service_tax'=>'LST','other'=>'Other'];
+$kpi_class = 'bg-white rounded-xl p-4 border border-gray-100 shadow-sm hover:border-amber-200 hover:shadow-md transition-all block focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-500';
 ?>
 
 <!-- ── Sales KPI Cards ──────────────────────────────────────── -->
@@ -90,23 +92,23 @@ $stat_labels = ['paye'=>'PAYE','vat'=>'VAT','withholding_tax'=>'WHT','nssf'=>'NS
 <div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 mb-6">
   <?php
   $cards = [
-    ['label'=>'Active Clients',    'value'=> $stats['clients'],       'icon'=>'👥', 'color'=>'bg-blue-50 text-blue-600',    'fmt'=>'int'],
-    ['label'=>'New Leads',         'value'=> $stats['new_leads'],     'icon'=>'📥', 'color'=>'bg-amber-50 text-amber-600',  'fmt'=>'int'],
-    ['label'=>'Active Orders',     'value'=> $stats['active_orders'], 'icon'=>'⚙️', 'color'=>'bg-purple-50 text-purple-600','fmt'=>'int'],
-    ['label'=>'Revenue (MTD)',     'value'=> $stats['revenue_mtd'],   'icon'=>'💰', 'color'=>'bg-green-50 text-green-600',   'fmt'=>'money'],
-    ['label'=>'Receivables Due',   'value'=> $stats['outstanding'],   'icon'=>'⚠️', 'color'=>'bg-red-50 text-red-600',      'fmt'=>'money'],
-    ['label'=>'Quotes Sent (MTD)', 'value'=> $stats['quotes_sent'],   'icon'=>'📄', 'color'=>'bg-indigo-50 text-indigo-600','fmt'=>'int'],
+    ['label'=>'Active Clients',    'value'=> $stats['clients'],       'icon'=>'👥', 'color'=>'bg-blue-50 text-blue-600',    'fmt'=>'int', 'link'=>'/crm/clients/?status=active'],
+    ['label'=>'New Leads',         'value'=> $stats['new_leads'],     'icon'=>'📥', 'color'=>'bg-amber-50 text-amber-600',  'fmt'=>'int', 'link'=>'/crm/leads/?status=new'],
+    ['label'=>'Active Orders',     'value'=> $stats['active_orders'], 'icon'=>'⚙️', 'color'=>'bg-purple-50 text-purple-600','fmt'=>'int', 'link'=>'/crm/orders/?status=active'],
+    ['label'=>'Revenue (MTD)',     'value'=> $stats['revenue_mtd'],   'icon'=>'💰', 'color'=>'bg-green-50 text-green-600',   'fmt'=>'money', 'link'=>'/crm/reports/?period=this_month#recent-payments'],
+    ['label'=>'Receivables Due',   'value'=> $stats['outstanding'],   'icon'=>'⚠️', 'color'=>'bg-red-50 text-red-600',      'fmt'=>'money', 'link'=>'/crm/invoices/?status=outstanding'],
+    ['label'=>'Quotes Sent (MTD)', 'value'=> $stats['quotes_sent'],   'icon'=>'📄', 'color'=>'bg-indigo-50 text-indigo-600','fmt'=>'int', 'link'=>'/crm/quotes/?status=sent&period=this_month'],
   ];
   foreach ($cards as $c):
     $display = $c['fmt'] === 'money' ? fmt_money($c['value']) : number_format($c['value']);
   ?>
-  <div class="bg-white rounded-xl p-4 border border-gray-100 shadow-sm">
+  <a href="<?= htmlspecialchars($c['link']) ?>" class="<?= $kpi_class ?>">
     <div class="flex items-center gap-2 mb-2">
       <span class="text-lg"><?= $c['icon'] ?></span>
       <span class="text-xs text-gray-400 font-medium"><?= $c['label'] ?></span>
     </div>
     <p class="text-xl font-bold text-gray-900"><?= $display ?></p>
-  </div>
+  </a>
   <?php endforeach; ?>
 </div>
 
@@ -115,17 +117,17 @@ $stat_labels = ['paye'=>'PAYE','vat'=>'VAT','withholding_tax'=>'WHT','nssf'=>'NS
 <div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 mb-6">
   <?php
   $fin_cards = [
-    ['label'=>'Supplier Payables', 'value'=>$fin['payables'],     'icon'=>'🏭', 'color'=>'bg-orange-50 text-orange-600', 'fmt'=>'money', 'link'=>'/crm/purchases/?status=pending'],
-    ['label'=>'Expenses (MTD)',    'value'=>$fin['expenses_mtd'],  'icon'=>'💸', 'color'=>'bg-red-50 text-red-600',       'fmt'=>'money', 'link'=>'/crm/expenses/'],
-    ['label'=>'Loan Balance',      'value'=>$fin['loan_balance'],  'icon'=>'🏦', 'color'=>'bg-slate-50 text-slate-600',   'fmt'=>'money', 'link'=>'/crm/loans/'],
-    ['label'=>'Tax Overdue',       'value'=>$fin['stat_overdue'],  'icon'=>'🏛️', 'color'=>$fin['stat_overdue']>0?'bg-red-50 text-red-600':'bg-green-50 text-green-600', 'fmt'=>'int',   'link'=>'/crm/statutory/'],
-    ['label'=>'Active Employees',  'value'=>$fin['employees'],     'icon'=>'👤', 'color'=>'bg-teal-50 text-teal-600',     'fmt'=>'int',   'link'=>'/crm/employees/'],
-    ['label'=>'Last Payroll Net',  'value'=>$fin['payroll_net'],   'icon'=>'💵', 'color'=>'bg-green-50 text-green-600',   'fmt'=>'money', 'link'=>'/crm/payroll/'],
+    ['label'=>'Supplier Payables', 'value'=>$fin['payables'],     'icon'=>'🏭', 'color'=>'bg-orange-50 text-orange-600', 'fmt'=>'money', 'link'=>'/crm/purchases/?type=credit&status=outstanding'],
+    ['label'=>'Expenses (MTD)',    'value'=>$fin['expenses_mtd'],  'icon'=>'💸', 'color'=>'bg-red-50 text-red-600',       'fmt'=>'money', 'link'=>'/crm/expenses/?month=' . date('Y-m')],
+    ['label'=>'Loan Balance',      'value'=>$fin['loan_balance'],  'icon'=>'🏦', 'color'=>'bg-slate-50 text-slate-600',   'fmt'=>'money', 'link'=>'/crm/loans/?status=active'],
+    ['label'=>'Tax Overdue',       'value'=>$fin['stat_overdue'],  'icon'=>'🏛️', 'color'=>$fin['stat_overdue']>0?'bg-red-50 text-red-600':'bg-green-50 text-green-600', 'fmt'=>'int',   'link'=>'/crm/statutory/?status=past_due&year=0'],
+    ['label'=>'Active Employees',  'value'=>$fin['employees'],     'icon'=>'👤', 'color'=>'bg-teal-50 text-teal-600',     'fmt'=>'int',   'link'=>'/crm/employees/?status=active'],
+    ['label'=>'Last Payroll Net',  'value'=>$fin['payroll_net'],   'icon'=>'💵', 'color'=>'bg-green-50 text-green-600',   'fmt'=>'money', 'link'=>$last_payroll ? '/crm/payroll/view?id=' . $last_payroll['id'] : '/crm/payroll/'],
   ];
   foreach ($fin_cards as $c):
     $display = $c['fmt'] === 'money' ? fmt_money($c['value']) : number_format($c['value']);
   ?>
-  <a href="<?= $c['link'] ?>" class="bg-white rounded-xl p-4 border border-gray-100 shadow-sm hover:border-amber-200 hover:shadow-md transition-all block">
+  <a href="<?= htmlspecialchars($c['link']) ?>" class="<?= $kpi_class ?>">
     <div class="flex items-center gap-2 mb-2">
       <span class="text-lg"><?= $c['icon'] ?></span>
       <span class="text-xs text-gray-400 font-medium"><?= $c['label'] ?></span>
@@ -176,7 +178,7 @@ $stat_labels = ['paye'=>'PAYE','vat'=>'VAT','withholding_tax'=>'WHT','nssf'=>'NS
     <div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
       <div class="flex items-center justify-between px-5 py-4 border-b border-gray-100">
         <h2 class="font-semibold text-gray-800">Active Orders</h2>
-        <a href="/crm/orders/" class="text-xs text-amber-600 hover:text-amber-700 font-medium">View all →</a>
+        <a href="/crm/orders/?status=active" class="text-xs text-amber-600 hover:text-amber-700 font-medium">View all →</a>
       </div>
       <?php if (empty($recent_orders)): ?>
         <p class="text-gray-400 text-sm text-center py-8">No active orders.</p>
@@ -236,7 +238,7 @@ $stat_labels = ['paye'=>'PAYE','vat'=>'VAT','withholding_tax'=>'WHT','nssf'=>'NS
   <div class="bg-white rounded-xl border border-red-100 shadow-sm overflow-hidden">
     <div class="flex items-center justify-between px-5 py-4 border-b border-red-100 bg-red-50">
       <h2 class="font-semibold text-red-700">⚠ Overdue Tax / NSSF</h2>
-      <a href="/crm/statutory/" class="text-xs text-red-600 hover:text-red-700 font-medium">View all →</a>
+      <a href="/crm/statutory/?status=past_due&amp;year=0" class="text-xs text-red-600 hover:text-red-700 font-medium">View all →</a>
     </div>
     <div class="divide-y divide-gray-50">
       <?php foreach ($overdue_stat as $ob): ?>
@@ -263,7 +265,7 @@ $stat_labels = ['paye'=>'PAYE','vat'=>'VAT','withholding_tax'=>'WHT','nssf'=>'NS
   <div class="bg-white rounded-xl border border-orange-100 shadow-sm overflow-hidden">
     <div class="flex items-center justify-between px-5 py-4 border-b border-orange-100 bg-orange-50">
       <h2 class="font-semibold text-orange-700">🏭 Supplier Payables</h2>
-      <a href="/crm/purchases/?type=credit&status=pending" class="text-xs text-orange-600 hover:text-orange-700 font-medium">View all →</a>
+      <a href="/crm/purchases/?type=credit&amp;status=outstanding" class="text-xs text-orange-600 hover:text-orange-700 font-medium">View all →</a>
     </div>
     <div class="divide-y divide-gray-50">
       <?php foreach ($pending_payables as $p): ?>

@@ -8,11 +8,13 @@ $status=$_GET['status']??''; $search=trim($_GET['q']??'');
 $page=max(1,(int)($_GET['page']??1));$limit=20;$offset=($page-1)*$limit;
 $invoices=[];$total=0;$counts=[];
 if($pdo){ try {
+    $pdo->exec("UPDATE invoices SET status='overdue' WHERE status='sent' AND due_date < CURDATE()");
     $rows=$pdo->query("SELECT status,COUNT(*) n FROM invoices GROUP BY status")->fetchAll();
     foreach($rows as $r){$counts[$r['status']]=$r['n'];}
-    $pdo->query("UPDATE invoices SET status='overdue' WHERE status='sent' AND due_date < CURDATE()");
+    $counts['outstanding'] = (int)$pdo->query("SELECT COUNT(*) FROM invoices i WHERE " . INVOICE_RECEIVABLES)->fetchColumn();
     $where=['1=1'];$params=[];
-    if($status){$where[]='i.status=?';$params[]=$status;}
+    if ($status === 'outstanding') { $where[] = INVOICE_RECEIVABLES; }
+    elseif ($status) { $where[] = 'i.status=?'; $params[] = $status; }
     if($search){$like="%$search%";$where[]='(i.invoice_number LIKE ? OR c.name LIKE ?)';$params=array_merge($params,[$like,$like]);}
     $sw=implode(' AND ',$where);
     $cnt=$pdo->prepare("SELECT COUNT(*) FROM invoices i JOIN clients c ON i.client_id=c.id WHERE $sw");$cnt->execute($params);$total=(int)$cnt->fetchColumn();
@@ -22,8 +24,8 @@ if($pdo){ try {
 $pages=max(1,(int)ceil($total/$limit));
 ?>
 <div class="flex gap-2 mb-5 flex-wrap">
-  <a href="?" class="px-3 py-1.5 rounded-full text-xs font-medium <?= !$status?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>">All (<?=array_sum($counts)?>)</a>
-  <?php foreach(['draft','sent','partial','paid','overdue','cancelled'] as $s): ?>
+  <a href="?" class="px-3 py-1.5 rounded-full text-xs font-medium <?= !$status?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>">All (<?=array_sum($counts) - ($counts['outstanding'] ?? 0)?>)</a>
+  <?php foreach(['outstanding','draft','sent','partial','paid','overdue','cancelled'] as $s): ?>
     <a href="?status=<?=$s?>" class="px-3 py-1.5 rounded-full text-xs font-medium <?= $status===$s?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>"><?=ucfirst($s)?> (<?=$counts[$s]??0?>)</a>
   <?php endforeach; ?>
 </div>
@@ -68,6 +70,9 @@ $pages=max(1,(int)ceil($total/$limit));
           <div class="flex items-center justify-end gap-2">
             <a href="/crm/invoices/view?id=<?=$inv['id']?>" class="text-gray-400 hover:text-amber-600"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg></a>
             <a href="/crm/invoices/pdf?id=<?=$inv['id']?>&download=1" target="_blank" class="text-gray-400 hover:text-indigo-600"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg></a>
+            <?php if (invoice_can_be_deleted($inv)): ?>
+              <?= delete_action('/crm/invoices', (int)$inv['id'], 'Delete invoice ' . $inv['invoice_number'] . '? This cannot be undone.') ?>
+            <?php endif; ?>
           </div>
         </td>
       </tr>

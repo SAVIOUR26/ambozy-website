@@ -354,9 +354,11 @@ $chart_data_json   = json_encode($chart_data);
 <?php endif; ?>
 
 <!-- Recent payments -->
-<?php if (!empty($recent_payments)): ?>
-<div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+<div id="recent-payments" class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
   <div class="px-5 py-4 border-b border-gray-100"><h2 class="font-semibold text-gray-800">Recent Payments</h2><p class="text-xs text-gray-400 mt-0.5"><?= $label ?></p></div>
+  <?php if (empty($recent_payments)): ?>
+    <p class="text-sm text-gray-400 text-center py-10">No payments in this period.</p>
+  <?php else: ?>
   <div class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="bg-gray-50 border-b border-gray-100">
@@ -381,8 +383,8 @@ $chart_data_json   = json_encode($chart_data);
       </tbody>
     </table>
   </div>
+  <?php endif; ?>
 </div>
-<?php endif; ?>
 
 <?php if (!empty($chart_data) && max($chart_data) > 0): ?>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>

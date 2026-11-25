@@ -24,7 +24,8 @@ if ($pdo) { try {
     $where  = ['1=1'];
     $params = [];
     if ($type_filter)   { $where[] = 'o.type = ?';         $params[] = $type_filter; }
-    if ($status_filter) { $where[] = 'o.status = ?';       $params[] = $status_filter; }
+    if ($status_filter === 'past_due') { $where[] = PAST_DUE_STATUTORY; }
+    elseif ($status_filter) { $where[] = 'o.status = ?'; $params[] = $status_filter; }
     if ($year_filter)   { $where[] = 'o.period_year = ?';  $params[] = $year_filter; }
     $sql_where = implode(' AND ', $where);
 
@@ -83,12 +84,14 @@ $type_labels = ['paye'=>'PAYE','vat'=>'VAT','withholding_tax'=>'WHT','nssf'=>'NS
         <option value="pending" <?= $status_filter==='pending'?'selected':'' ?>>Pending</option>
         <option value="paid"    <?= $status_filter==='paid'   ?'selected':'' ?>>Paid</option>
         <option value="partial" <?= $status_filter==='partial'?'selected':'' ?>>Partial</option>
+        <option value="past_due" <?= $status_filter==='past_due' ? 'selected':'' ?>>Past Due</option>
         <option value="overdue" <?= $status_filter==='overdue'?'selected':'' ?>>Overdue</option>
       </select>
     </div>
     <div>
       <label class="block text-xs text-gray-500 font-medium mb-1">Year</label>
       <select name="year" class="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400">
+        <option value="0" <?= $year_filter===0?'selected':'' ?>>All Years</option>
         <?php for ($y = date('Y'); $y >= date('Y')-3; $y--): ?>
           <option value="<?= $y ?>" <?= $year_filter===$y?'selected':'' ?>><?= $y ?></option>
         <?php endfor; ?>

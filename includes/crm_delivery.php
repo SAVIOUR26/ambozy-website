@@ -51,6 +51,20 @@ function ensure_delivery_tables(PDO $pdo): void
     $done = true;
 }
 
+// Delivery tables are installed on first use and may be absent on older deployments.
+function has_delivery_reference(PDO $pdo, string $column, int $id): bool
+{
+    $table_exists = $pdo->query("SELECT 1 FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_name = 'delivery_notes'")->fetchColumn();
+    if (!$table_exists) {
+        return false;
+    }
+
+    $stmt = $pdo->prepare("SELECT 1 FROM delivery_notes WHERE `$column` = ? LIMIT 1");
+    $stmt->execute([$id]);
+    return (bool)$stmt->fetchColumn();
+}
+
 function delivery_badge(string $status): string
 {
     return match ($status) {

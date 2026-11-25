@@ -26,7 +26,8 @@ if ($pdo) { try {
         $like     = "%$search%";
         $params[] = $like; $params[] = $like;
     }
-    if ($status_filter) { $where[] = 'p.status = ?'; $params[] = $status_filter; }
+    if ($status_filter === 'outstanding') { $where[] = CREDIT_PAYABLES; }
+    elseif ($status_filter) { $where[] = 'p.status = ?'; $params[] = $status_filter; }
     if ($type_filter)   { $where[] = 'p.payment_type = ?'; $params[] = $type_filter; }
     $sql_where = implode(' AND ', $where);
 
@@ -59,7 +60,7 @@ $pages = max(1, (int)ceil($total / $limit));
       <label class="block text-xs text-gray-500 font-medium mb-1">Status</label>
       <select name="status" class="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400">
         <option value="">All</option>
-        <?php foreach (['pending','received','partial','paid','cancelled'] as $s): ?>
+        <?php foreach (['outstanding','pending','received','partial','paid','cancelled'] as $s): ?>
           <option value="<?= $s ?>" <?= $status_filter===$s?'selected':'' ?>><?= ucfirst($s) ?></option>
         <?php endforeach; ?>
       </select>

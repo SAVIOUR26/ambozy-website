@@ -5,15 +5,19 @@ $header_actions = '<a href="/crm/quotes/create" class="inline-flex items-center 
 require_once __DIR__ . '/../partials/header.php';
 
 $status = $_GET['status'] ?? '';
+$this_month = ($_GET['period'] ?? '') === 'this_month';
+$month_where = $this_month ? 'WHERE ' . QUOTES_THIS_MONTH : '';
+$period_query = $this_month ? ['period' => 'this_month'] : [];
 $search = trim($_GET['q'] ?? '');
 $page   = max(1,(int)($_GET['page'] ?? 1));
 $limit  = 20; $offset = ($page-1)*$limit;
 $quotes = []; $total = 0; $counts = [];
 
 if ($pdo) { try {
-    $rows = $pdo->query("SELECT status, COUNT(*) n FROM quotations GROUP BY status")->fetchAll();
+    $rows = $pdo->query("SELECT q.status, COUNT(*) n FROM quotations q $month_where GROUP BY q.status")->fetchAll();
     foreach ($rows as $r) { $counts[$r['status']] = $r['n']; }
     $where = ['1=1']; $params = [];
+    if ($this_month) { $where[] = QUOTES_THIS_MONTH; }
     if ($status) { $where[] = 'q.status=?'; $params[] = $status; }
     if ($search) { $like = "%$search%"; $where[] = '(q.quote_number LIKE ? OR q.title LIKE ? OR c.name LIKE ?)'; $params = array_merge($params,[$like,$like,$like]); }
     $sw = implode(' AND ',$where);
@@ -24,17 +28,21 @@ if ($pdo) { try {
 $pages = max(1,(int)ceil($total/$limit));
 ?>
 <div class="flex gap-2 mb-5 flex-wrap">
-  <a href="?" class="px-3 py-1.5 rounded-full text-xs font-medium <?= !$status?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>">All (<?= array_sum($counts) ?>)</a>
+  <a href="?<?= htmlspecialchars(http_build_query($period_query)) ?>" class="px-3 py-1.5 rounded-full text-xs font-medium <?= !$status?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>">All (<?= array_sum($counts) ?>)</a>
   <?php foreach(['draft','sent','accepted','rejected','expired'] as $s): ?>
-    <a href="?status=<?= $s ?>" class="px-3 py-1.5 rounded-full text-xs font-medium <?= $status===$s?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>"><?= ucfirst($s) ?> (<?= $counts[$s]??0 ?>)</a>
+    <a href="?<?= htmlspecialchars(http_build_query(['status' => $s] + $period_query)) ?>" class="px-3 py-1.5 rounded-full text-xs font-medium <?= $status===$s?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>"><?= ucfirst($s) ?> (<?= $counts[$s]??0 ?>)</a>
   <?php endforeach; ?>
+  <?php if ($this_month): ?>
+    <a href="?status=<?= urlencode($status) ?>" class="px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 hover:bg-amber-100">This month ×</a>
+  <?php endif; ?>
 </div>
 <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5">
   <form method="GET" class="flex gap-3 flex-wrap items-end">
+    <?php if ($this_month): ?><input type="hidden" name="period" value="this_month"><?php endif; ?>
     <input type="hidden" name="status" value="<?= htmlspecialchars($status) ?>">
     <div class="flex-1 min-w-48"><input type="text" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Search quote no., title, client…" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400"></div>
     <button type="submit" class="bg-amber-500 hover:bg-amber-400 text-white text-sm font-medium px-4 py-2 rounded-lg">Search</button>
-    <?php if($search): ?><a href="?status=<?= urlencode($status) ?>" class="text-sm text-gray-400 hover:text-gray-600 py-2">Clear</a><?php endif; ?>
+    <?php if($search): ?><a href="?<?= htmlspecialchars(http_build_query(['status' => $status] + $period_query)) ?>" class="text-sm text-gray-400 hover:text-gray-600 py-2">Clear</a><?php endif; ?>
   </form>
 </div>
 <div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
@@ -68,6 +76,7 @@ $pages = max(1,(int)ceil($total/$limit));
             <a href="/crm/invoices/create?quote_id=<?= $q['id'] ?>" class="text-gray-400 hover:text-green-600 text-xs font-medium" title="Convert to invoice">→ Invoice</a>
             <a href="/crm/delivery/create?quote_id=<?= $q['id'] ?>" class="text-gray-400 hover:text-teal-600 text-xs font-medium" title="Create delivery note">→ Delivery</a>
             <a href="/crm/quotes/pdf?id=<?= $q['id'] ?>&download=1" target="_blank" class="text-gray-400 hover:text-indigo-600" title="PDF"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg></a>
+            <?= delete_action('/crm/quotes', (int)$q['id'], 'Delete quotation ' . $q['quote_number'] . '? This cannot be undone.') ?>
           </div>
         </td>
       </tr>
