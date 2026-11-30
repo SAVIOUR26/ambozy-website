@@ -17,6 +17,7 @@ $f = [
 
 $categories = [];
 if ($pdo) { try {
+    ensure_home_expense_categories($pdo);
     $categories = $pdo->query("SELECT * FROM expense_categories WHERE is_active=1 ORDER BY name")->fetchAll();
 } catch (PDOException $e) {} }
 
@@ -74,9 +75,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
           <label class="block text-sm font-medium text-gray-700 mb-1.5">Category</label>
           <select name="category_id" class="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-amber-400">
             <option value="">— Uncategorised —</option>
-            <?php foreach ($categories as $c): ?>
-              <option value="<?= $c['id'] ?>" <?= $f['category_id'] == $c['id'] ? 'selected' : '' ?>><?= htmlspecialchars($c['name']) ?></option>
-            <?php endforeach; ?>
+            <?= expense_category_options($categories, (string)$f['category_id']) ?>
           </select>
         </div>
         <div>

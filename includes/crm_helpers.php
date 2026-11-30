@@ -390,3 +390,61 @@ function create_one_time_client(PDO $pdo): int
     log_activity($pdo, 'client_created', "Client {$code} — {$name} added while creating a document.", 'client', $id);
     return $id;
 }
+
+/**
+ * Expense categories can be grouped by naming them "Group — Item" (e.g. "Home — Food").
+ */
+const EXPENSE_GROUP_SEP = ' — ';
+
+/**
+ * Adds the "Home" group (Utilities, Food, Support Staff, Social Welfare, Fees) to the expense categories —
+ * once only, so categories the user later renames or deletes are not brought back.
+ */
+function ensure_home_expense_categories(PDO $pdo): void
+{
+    static $done = false;
+    if ($done) { return; }
+    $done = true;
+    try {
+        $mark = $pdo->prepare("INSERT IGNORE INTO doc_sequences (prefix, year, last_number) VALUES ('XHOME', 0, 1)");
+        $mark->execute();
+        if ($mark->rowCount() === 1) {
+            $ins = $pdo->prepare("INSERT IGNORE INTO expense_categories (name) VALUES (?)");
+            foreach (['Utilities', 'Food', 'Support Staff', 'Social Welfare', 'Fees', 'Other'] as $item) {
+                $ins->execute(['Home' . EXPENSE_GROUP_SEP . $item]);
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('ensure_home_expense_categories: ' . $e->getMessage());
+    }
+}
+
+/**
+ * <option>/<optgroup> markup for a category <select>. Categories named "Group — Item" are grouped.
+ * $with_group_filter adds an "All <Group>" choice (value "g:<Group>") for list filters.
+ */
+function expense_category_options(array $categories, string $selected = '', bool $with_group_filter = false): string
+{
+    $groups = []; $plain = [];
+    foreach ($categories as $c) {
+        $pos = strpos($c['name'], EXPENSE_GROUP_SEP);
+        if ($pos !== false) { $groups[substr($c['name'], 0, $pos)][] = $c; }
+        else { $plain[] = $c; }
+    }
+    $opt = function (string $value, string $label) use ($selected): string {
+        return '<option value="' . htmlspecialchars($value) . '"' . ((string)$selected === $value ? ' selected' : '') . '>' . htmlspecialchars($label) . '</option>';
+    };
+    $html = '';
+    foreach ($groups as $g => $items) {
+        $html .= '<optgroup label="' . htmlspecialchars($g) . '">';
+        if ($with_group_filter) { $html .= $opt('g:' . $g, 'All ' . $g . ' expenses'); }
+        foreach ($items as $c) { $html .= $opt((string)$c['id'], substr($c['name'], strlen($g) + strlen(EXPENSE_GROUP_SEP))); }
+        $html .= '</optgroup>';
+    }
+    if ($plain) {
+        if ($groups) { $html .= '<optgroup label="General">'; }
+        foreach ($plain as $c) { $html .= $opt((string)$c['id'], $c['name']); }
+        if ($groups) { $html .= '</optgroup>'; }
+    }
+    return $html;
+}

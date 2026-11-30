@@ -1,7 +1,7 @@
 <?php
 $page_title = 'Expenses';
 $active_nav = 'expenses';
-$header_actions = '<a href="/crm/expenses/create"
+$header_actions = '<a href="/crm/expenses/categories" class="inline-flex items-center gap-1.5 bg-white border border-gray-200 hover:border-amber-400 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg transition-colors mr-2">Categories</a><a href="/crm/expenses/create"
    class="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors">
   <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
   Record Expense
@@ -9,7 +9,8 @@ $header_actions = '<a href="/crm/expenses/create"
 require_once __DIR__ . '/../partials/header.php';
 
 $search   = trim($_GET['q'] ?? '');
-$cat_id   = (int)($_GET['cat'] ?? 0);
+$cat_raw  = (string)($_GET['cat'] ?? '');
+$cat_id   = ctype_digit($cat_raw) ? (int)$cat_raw : 0;
 $month    = $_GET['month'] ?? '';
 $page     = max(1, (int)($_GET['page'] ?? 1));
 $limit    = 25;
@@ -21,6 +22,7 @@ $total_amt  = 0;
 $categories = [];
 
 if ($pdo) { try {
+    ensure_home_expense_categories($pdo);
     $categories = $pdo->query("SELECT * FROM expense_categories WHERE is_active=1 ORDER BY name")->fetchAll();
 
     $where  = ['1=1'];
@@ -31,6 +33,10 @@ if ($pdo) { try {
         $params[] = $like; $params[] = $like; $params[] = $like;
     }
     if ($cat_id) { $where[] = 'e.category_id = ?'; $params[] = $cat_id; }
+    elseif (strpos($cat_raw, 'g:') === 0 && strlen($cat_raw) > 2) {
+        $where[] = 'EXISTS (SELECT 1 FROM expense_categories gc WHERE gc.id = e.category_id AND gc.name LIKE ?)';
+        $params[] = addcslashes(substr($cat_raw, 2), '%_\\') . EXPENSE_GROUP_SEP . '%';
+    }
     if ($month)  { $where[] = 'DATE_FORMAT(e.expense_date, \'%Y-%m\') = ?'; $params[] = $month; }
     $sql_where = implode(' AND ', $where);
 
@@ -81,11 +87,7 @@ $pages = max(1, (int)ceil($total / $limit));
       <label class="block text-xs text-gray-500 font-medium mb-1">Category</label>
       <select name="cat" class="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400">
         <option value="">All Categories</option>
-        <?php foreach ($categories as $c): ?>
-          <option value="<?= $c['id'] ?>" <?= $cat_id === (int)$c['id'] ? 'selected' : '' ?>>
-            <?= htmlspecialchars($c['name']) ?>
-          </option>
-        <?php endforeach; ?>
+        <?= expense_category_options($categories, $cat_raw, true) ?>
       </select>
     </div>
     <div>
@@ -94,7 +96,7 @@ $pages = max(1, (int)ceil($total / $limit));
              class="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400">
     </div>
     <button type="submit" class="bg-amber-500 hover:bg-amber-400 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors">Filter</button>
-    <?php if ($search || $cat_id || $month): ?>
+    <?php if ($search || $cat_raw !== '' || $month): ?>
       <a href="/crm/expenses/" class="text-sm text-gray-400 hover:text-gray-600 py-2">Clear</a>
     <?php endif; ?>
   </form>

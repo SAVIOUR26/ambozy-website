@@ -17,11 +17,15 @@ if ($pdo) {
 if (!$client) { flash('error','Client not found.'); redirect('/crm/clients/'); }
 
 $f = $client;
+foreach (['name','email','phone','company','address','city','notes'] as $k) { $f[$k] = unclean($client[$k] ?? ''); }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
     foreach (['name','email','phone','company','address','city','type','status','source','notes'] as $k) {
-        $f[$k] = clean($_POST[$k] ?? '');
+        $f[$k] = trim($_POST[$k] ?? '');
     }
+    if (!in_array($f['type'], ['individual','business'], true))                              $f['type']   = $client['type'];
+    if (!in_array($f['status'], ['active','inactive'], true))                                $f['status'] = $client['status'];
+    if (!in_array($f['source'], ['inquiry','manual','referral','walk-in','online'], true))   $f['source'] = $client['source'];
     if (!$f['name']) $errors['name'] = 'Name is required.';
     if ($f['email'] && !filter_var($f['email'], FILTER_VALIDATE_EMAIL)) $errors['email'] = 'Invalid email.';
 
@@ -29,9 +33,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
         $pdo->prepare(
             "UPDATE clients SET name=?,email=?,phone=?,company=?,address=?,city=?,type=?,status=?,source=?,notes=? WHERE id=?"
         )->execute([
-            $f['name'], $f['email']?:null, $f['phone']?:null, $f['company']?:null,
-            $f['address']?:null, $f['city']?:null, $f['type'], $f['status'], $f['source'],
-            $f['notes']?:null, $id,
+            clean($f['name']), $f['email']?:null, clean($f['phone'])?:null, clean($f['company'])?:null,
+            clean($f['address'])?:null, clean($f['city'])?:null, $f['type'], $f['status'], $f['source'],
+            clean($f['notes'])?:null, $id,
         ]);
         log_activity($pdo,'client_updated',"Client {$client['code']} updated.",'client',$id);
         flash('success','Client updated successfully.');

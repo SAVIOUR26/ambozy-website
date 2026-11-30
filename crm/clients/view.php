@@ -75,6 +75,7 @@ if ($pdo) {
        class="text-sm bg-amber-500 hover:bg-amber-400 text-white px-3 py-2 rounded-lg transition-colors font-medium">
       Edit
     </a>
+    <?= delete_action('/crm/clients', (int)$client['id'], 'Delete client ' . $client['name'] . '? (Clients that already have quotations, orders, invoices or delivery notes cannot be deleted — set them Inactive instead.)') ?>
   </div>
 </div>
 
