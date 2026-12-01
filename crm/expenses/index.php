@@ -11,7 +11,8 @@ require_once __DIR__ . '/../partials/header.php';
 $search   = trim($_GET['q'] ?? '');
 $cat_raw  = (string)($_GET['cat'] ?? '');
 $cat_id   = ctype_digit($cat_raw) ? (int)$cat_raw : 0;
-$month    = $_GET['month'] ?? '';
+$month    = (string)($_GET['month'] ?? '');
+if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) { $month = ''; }
 $page     = max(1, (int)($_GET['page'] ?? 1));
 $limit    = 25;
 $offset   = ($page - 1) * $limit;
@@ -61,6 +62,27 @@ if ($pdo) { try {
 $pages = max(1, (int)ceil($total / $limit));
 ?>
 
+<!-- Period -->
+<?php
+$cur_month  = date('Y-m');
+$prev_month = date('Y-m', strtotime('first day of last month'));
+$pq = fn(string $m) => '?' . http_build_query(array_filter(['month' => $m, 'cat' => $cat_raw, 'q' => $search], fn($v) => $v !== ''));
+$chip = fn(bool $on) => 'px-3 py-1.5 rounded-full text-xs font-medium ' . ($on ? 'bg-amber-500 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:border-amber-300');
+?>
+<div class="flex gap-2 mb-3 flex-wrap items-center">
+  <a href="<?= htmlspecialchars($pq($cur_month)) ?>"  class="<?= $chip($month === $cur_month) ?>">This month</a>
+  <a href="<?= htmlspecialchars($pq($prev_month)) ?>" class="<?= $chip($month === $prev_month) ?>">Last month</a>
+  <a href="<?= htmlspecialchars($pq('')) ?>"          class="<?= $chip($month === '') ?>">All time</a>
+</div>
+<?php if ($month !== ''): ?>
+  <div class="mb-5 flex items-center justify-between gap-3 flex-wrap bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 text-sm text-amber-800">
+    <span>Showing expenses for <strong><?= htmlspecialchars(date('F Y', strtotime($month . '-01'))) ?></strong> only<?= $month === $cur_month ? ' (' . htmlspecialchars(this_month_label()) . ')' : '' ?>. Other months are not included.</span>
+    <a href="<?= htmlspecialchars($pq('')) ?>" class="font-semibold underline hover:text-amber-900">Show all time</a>
+  </div>
+<?php else: ?>
+  <p class="mb-5 text-xs text-gray-400">Showing every expense recorded, across all months.</p>
+<?php endif; ?>
+
 <!-- Summary strip -->
 <div class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-5">
   <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
@@ -69,7 +91,7 @@ $pages = max(1, (int)ceil($total / $limit));
   </div>
   <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
     <p class="text-xs text-gray-400 font-medium uppercase tracking-wider mb-1">
-      <?= $month ? 'Period Total' : 'Filtered Total' ?>
+      <?= $month ? 'Total for ' . htmlspecialchars(date('M Y', strtotime($month . '-01'))) : 'Total (all time)' ?>
     </p>
     <p class="text-2xl font-bold text-red-600"><?= fmt_money($total_amt) ?></p>
   </div>

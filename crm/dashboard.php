@@ -10,7 +10,9 @@ $stats = [
     'active_orders' => 0,
     'revenue_mtd'   => 0,
     'outstanding'   => 0,
-    'quotes_sent'   => 0,
+    'quotes_month'  => 0,
+    'quotes_sent_m' => 0,
+    'quotes_acc_m'  => 0,
 ];
 
 // ── Finance KPIs ─────────────────────────────────────────────
@@ -36,7 +38,11 @@ if ($pdo) { try {
     $stats['active_orders'] = (int)$pdo->query("SELECT COUNT(*) FROM orders o WHERE " . ACTIVE_ORDERS)->fetchColumn();
     $stats['revenue_mtd']   = (float)$pdo->query("SELECT IFNULL(SUM(amount),0) FROM payments WHERE MONTH(payment_date)=MONTH(CURDATE()) AND YEAR(payment_date)=YEAR(CURDATE())")->fetchColumn();
     $stats['outstanding']   = (float)$pdo->query("SELECT IFNULL(SUM(total - amount_paid),0) FROM invoices i WHERE " . INVOICE_RECEIVABLES)->fetchColumn();
-    $stats['quotes_sent']   = (int)$pdo->query("SELECT COUNT(*) FROM quotations q WHERE q.status='sent' AND " . QUOTES_THIS_MONTH)->fetchColumn();
+    foreach ($pdo->query("SELECT q.status, COUNT(*) n FROM quotations q WHERE " . QUOTES_THIS_MONTH . " GROUP BY q.status")->fetchAll() as $qr) {
+        $stats['quotes_month'] += (int)$qr['n'];
+        if ($qr['status'] === 'sent')     { $stats['quotes_sent_m'] = (int)$qr['n']; }
+        if ($qr['status'] === 'accepted') { $stats['quotes_acc_m']  = (int)$qr['n']; }
+    }
 
     $fin['payables']     = (float)$pdo->query("SELECT IFNULL(SUM(total - amount_paid),0) FROM purchases p WHERE p.payment_type='credit' AND " . CREDIT_PAYABLES)->fetchColumn();
     $fin['expenses_mtd'] = (float)$pdo->query("SELECT IFNULL(SUM(amount),0) FROM expenses WHERE MONTH(expense_date)=MONTH(CURDATE()) AND YEAR(expense_date)=YEAR(CURDATE())")->fetchColumn();
@@ -95,22 +101,25 @@ $kpi_class = 'bg-white rounded-xl p-4 border border-gray-100 shadow-sm hover:bor
     ['label'=>'Active Clients',    'value'=> $stats['clients'],       'icon'=>'👥', 'color'=>'bg-blue-50 text-blue-600',    'fmt'=>'int', 'link'=>'/crm/clients/?status=active'],
     ['label'=>'New Leads',         'value'=> $stats['new_leads'],     'icon'=>'📥', 'color'=>'bg-amber-50 text-amber-600',  'fmt'=>'int', 'link'=>'/crm/leads/?status=new'],
     ['label'=>'Active Orders',     'value'=> $stats['active_orders'], 'icon'=>'⚙️', 'color'=>'bg-purple-50 text-purple-600','fmt'=>'int', 'link'=>'/crm/orders/?status=active'],
-    ['label'=>'Revenue (MTD)',     'value'=> $stats['revenue_mtd'],   'icon'=>'💰', 'color'=>'bg-green-50 text-green-600',   'fmt'=>'money', 'link'=>'/crm/reports/?period=this_month#recent-payments'],
+    ['label'=>'Revenue This Month','sub'=>'Payments received, ' . this_month_label(), 'value'=> $stats['revenue_mtd'],   'icon'=>'💰', 'color'=>'bg-green-50 text-green-600',   'fmt'=>'money', 'link'=>'/crm/reports/?period=this_month#recent-payments'],
     ['label'=>'Receivables Due',   'value'=> $stats['outstanding'],   'icon'=>'⚠️', 'color'=>'bg-red-50 text-red-600',      'fmt'=>'money', 'link'=>'/crm/invoices/?status=outstanding'],
-    ['label'=>'Quotes Sent (MTD)', 'value'=> $stats['quotes_sent'],   'icon'=>'📄', 'color'=>'bg-indigo-50 text-indigo-600','fmt'=>'int', 'link'=>'/crm/quotes/?status=sent&period=this_month'],
+    ['label'=>'Quotations This Month','sub'=>$stats['quotes_sent_m'] . ' sent · ' . $stats['quotes_acc_m'] . ' accepted', 'value'=> $stats['quotes_month'], 'icon'=>'📄', 'color'=>'bg-indigo-50 text-indigo-600','fmt'=>'int', 'link'=>'/crm/quotes/?period=this_month'],
   ];
   foreach ($cards as $c):
-    $display = $c['fmt'] === 'money' ? fmt_money($c['value']) : number_format($c['value']);
+    $display = $c['fmt'] === 'money' ? '<span class="text-xs font-semibold mr-1 opacity-70">UGX</span>' . number_format($c['value'], 0, '.', ',') : number_format($c['value']);
   ?>
   <a href="<?= htmlspecialchars($c['link']) ?>" class="<?= $kpi_class ?>">
     <div class="flex items-center gap-2 mb-2">
       <span class="text-lg"><?= $c['icon'] ?></span>
       <span class="text-xs text-gray-400 font-medium"><?= $c['label'] ?></span>
     </div>
-    <p class="text-xl font-bold text-gray-900"><?= $display ?></p>
+    <p class="text-xl font-bold text-gray-900 whitespace-nowrap"><?= $display ?></p>
+    <?php if (!empty($c['sub'])): ?><p class="text-[11px] text-gray-400 mt-1"><?= htmlspecialchars($c['sub']) ?></p><?php endif; ?>
   </a>
   <?php endforeach; ?>
 </div>
+
+<p class="text-xs text-gray-400 -mt-3 mb-6">Cards marked <strong>“This Month”</strong> cover the 1st of the month up to today (often written <em>MTD</em> — “Month To Date”). Click any card to see exactly which records are counted, and use <strong>Show all time</strong> there to see everything.</p>
 
 <!-- ── Finance KPI Cards ─────────────────────────────────────── -->
 <p class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Financial Health</p>
@@ -118,21 +127,22 @@ $kpi_class = 'bg-white rounded-xl p-4 border border-gray-100 shadow-sm hover:bor
   <?php
   $fin_cards = [
     ['label'=>'Supplier Payables', 'value'=>$fin['payables'],     'icon'=>'🏭', 'color'=>'bg-orange-50 text-orange-600', 'fmt'=>'money', 'link'=>'/crm/purchases/?type=credit&status=outstanding'],
-    ['label'=>'Expenses (MTD)',    'value'=>$fin['expenses_mtd'],  'icon'=>'💸', 'color'=>'bg-red-50 text-red-600',       'fmt'=>'money', 'link'=>'/crm/expenses/?month=' . date('Y-m')],
+    ['label'=>'Expenses This Month','sub'=>this_month_label(), 'value'=>$fin['expenses_mtd'],  'icon'=>'💸', 'color'=>'bg-red-50 text-red-600',       'fmt'=>'money', 'link'=>'/crm/expenses/?month=' . date('Y-m')],
     ['label'=>'Loan Balance',      'value'=>$fin['loan_balance'],  'icon'=>'🏦', 'color'=>'bg-slate-50 text-slate-600',   'fmt'=>'money', 'link'=>'/crm/loans/?status=active'],
     ['label'=>'Tax Overdue',       'value'=>$fin['stat_overdue'],  'icon'=>'🏛️', 'color'=>$fin['stat_overdue']>0?'bg-red-50 text-red-600':'bg-green-50 text-green-600', 'fmt'=>'int',   'link'=>'/crm/statutory/?status=past_due&year=0'],
     ['label'=>'Active Employees',  'value'=>$fin['employees'],     'icon'=>'👤', 'color'=>'bg-teal-50 text-teal-600',     'fmt'=>'int',   'link'=>'/crm/employees/?status=active'],
     ['label'=>'Last Payroll Net',  'value'=>$fin['payroll_net'],   'icon'=>'💵', 'color'=>'bg-green-50 text-green-600',   'fmt'=>'money', 'link'=>$last_payroll ? '/crm/payroll/view?id=' . $last_payroll['id'] : '/crm/payroll/'],
   ];
   foreach ($fin_cards as $c):
-    $display = $c['fmt'] === 'money' ? fmt_money($c['value']) : number_format($c['value']);
+    $display = $c['fmt'] === 'money' ? '<span class="text-xs font-semibold mr-1 opacity-70">UGX</span>' . number_format($c['value'], 0, '.', ',') : number_format($c['value']);
   ?>
   <a href="<?= htmlspecialchars($c['link']) ?>" class="<?= $kpi_class ?>">
     <div class="flex items-center gap-2 mb-2">
       <span class="text-lg"><?= $c['icon'] ?></span>
       <span class="text-xs text-gray-400 font-medium"><?= $c['label'] ?></span>
     </div>
-    <p class="text-xl font-bold <?= $c['color'] ?>"><?= $display ?></p>
+    <p class="text-xl font-bold whitespace-nowrap <?= $c['color'] ?>"><?= $display ?></p>
+    <?php if (!empty($c['sub'])): ?><p class="text-[11px] text-gray-400 mt-1"><?= htmlspecialchars($c['sub']) ?></p><?php endif; ?>
   </a>
   <?php endforeach; ?>
 </div>

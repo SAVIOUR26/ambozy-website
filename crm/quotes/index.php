@@ -32,10 +32,15 @@ $pages = max(1,(int)ceil($total/$limit));
   <?php foreach(['draft','sent','accepted','rejected','expired'] as $s): ?>
     <a href="?<?= htmlspecialchars(http_build_query(['status' => $s] + $period_query)) ?>" class="px-3 py-1.5 rounded-full text-xs font-medium <?= $status===$s?'bg-amber-500 text-white':'bg-white border border-gray-200 text-gray-600 hover:border-amber-300' ?>"><?= ucfirst($s) ?> (<?= $counts[$s]??0 ?>)</a>
   <?php endforeach; ?>
-  <?php if ($this_month): ?>
-    <a href="?status=<?= urlencode($status) ?>" class="px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 hover:bg-amber-100">This month ×</a>
-  <?php endif; ?>
 </div>
+<?php if ($this_month): ?>
+  <div class="mb-5 -mt-2 flex items-center justify-between gap-3 flex-wrap bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 text-sm text-amber-800">
+    <span>Showing quotations from <strong>this month only</strong> (<?= htmlspecialchars(this_month_label()) ?>). Quotations from earlier months are not included.</span>
+    <a href="?<?= htmlspecialchars(http_build_query($status ? ['status' => $status] : [])) ?>" class="font-semibold underline hover:text-amber-900">Show all time</a>
+  </div>
+<?php else: ?>
+  <p class="mb-5 -mt-2 text-xs text-gray-400">Showing all time. <a href="?<?= htmlspecialchars(http_build_query(['period' => 'this_month'] + ($status ? ['status' => $status] : []))) ?>" class="underline hover:text-gray-600">Only this month</a></p>
+<?php endif; ?>
 <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5">
   <form method="GET" class="flex gap-3 flex-wrap items-end">
     <?php if ($this_month): ?><input type="hidden" name="period" value="this_month"><?php endif; ?>

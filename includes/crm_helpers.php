@@ -448,3 +448,12 @@ function expense_category_options(array $categories, string $selected = '', bool
     }
     return $html;
 }
+
+/**
+ * Plain-language range for figures that cover "this month so far" (also called MTD — month to date).
+ * e.g. "1 Dec – 14 Dec 2026"; on the 1st just "1 Dec 2026".
+ */
+function this_month_label(): string
+{
+    return date('j') === '1' ? date('j M Y') : date('1 M') . ' – ' . date('j M Y');
+}
